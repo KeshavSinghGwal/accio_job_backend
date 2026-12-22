@@ -1,0 +1,33 @@
+# Render blueprint. A persistent disk requires a paid instance type (starter+).
+# In the Render dashboard: New -> Blueprint -> point at this repo. Set
+# ADMIN_PASSWORD when prompted (JWT_SECRET is generated automatically).
+services:
+  - type: web
+    name: tomato-live
+    runtime: node
+    plan: starter
+    region: singapore
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_PATH
+        value: /var/data/tomato.db
+      - key: ENABLE_EVAL_HOOKS
+        value: "true"
+      - key: WEBHOOK_SECRET
+        value: whsec_aiopen_r2_test
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        value: admin@tomato.local
+      - key: ADMIN_PASSWORD
+        sync: false
+    disk:
+      name: tomato-data
+      mountPath: /var/data
+      sizeGB: 1

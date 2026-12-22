@@ -1,0 +1,654 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Tomato Live API",
+    "version": "1.0.0",
+    "description": "Order intake, payment webhook, queued dispatch, rider presence, SSE tracking, grounded support and ops classification for Tomato.\n\nAll authenticated routes expect `Authorization: Bearer <JWT>`. Errors share one shape: `{ \"error\": { \"code\", \"message\", \"details\"? }, \"request_id\" }`.\n\nMoney values are in rupees at the API boundary (stored as integer paise). `total = subtotal + delivery_fee`, where the delivery fee includes the live surge multiplier."
+  },
+  "servers": [{ "url": "/" }],
+  "tags": [
+    { "name": "Health" },
+    { "name": "Auth" },
+    { "name": "Orders" },
+    { "name": "Riders" },
+    { "name": "Payments" },
+    { "name": "Support" },
+    { "name": "Ops" },
+    { "name": "Eval" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": { "type": "string", "maxLength": 200 },
+        "description": "Scoped to the authenticated customer. Reusing it with the same body returns the original 201 response; reusing it with a different body returns 409 IDEMPOTENCY_KEY_REUSED."
+      },
+      "OrderId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string" },
+        "example": "ord_2f1c9a7b3d4e5f6a1b2c"
+      },
+      "RiderId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string" },
+        "example": "rid_8a1b2c3d4e5f6a7b8c9d"
+      },
+      "OfferId": {
+        "name": "offerId",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string" },
+        "example": "off_5e6f7a8b9c0d1e2f3a4b"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["error", "request_id"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message"],
+            "properties": {
+              "code": { "type": "string", "example": "VALIDATION_ERROR" },
+              "message": { "type": "string" },
+              "details": {}
+            }
+          },
+          "request_id": { "type": "string" }
+        }
+      },
+      "OrderStatus": {
+        "type": "string",
+        "enum": ["PAYMENT_PENDING", "PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED"]
+      },
+      "OrderItemInput": {
+        "type": "object",
+        "properties": {
+          "menu_item_id": { "type": "string", "description": "Optional. If it exists in the restaurant menu its stored price is used." },
+          "name": { "type": "string", "example": "Paneer Tikka Bowl" },
+          "price": { "type": "number", "example": 249, "description": "Unit price in rupees. Alias: unit_price." },
+          "quantity": { "type": "integer", "minimum": 1, "maximum": 50, "default": 1, "description": "Alias: qty." }
+        }
+      },
+      "CreateOrderRequest": {
+        "type": "object",
+        "required": ["restaurant_id", "items", "delivery"],
+        "properties": {
+          "restaurant_id": { "type": "string" },
+          "items": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/components/schemas/OrderItemInput" } },
+          "delivery": {
+            "type": "object",
+            "required": ["lat", "lng"],
+            "properties": {
+              "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+              "lng": { "type": "number", "minimum": -180, "maximum": 180 },
+              "address": { "type": "string", "nullable": true }
+            }
+          }
+        },
+        "example": {
+          "restaurant_id": "rest_123",
+          "items": [{ "name": "Paneer Tikka Bowl", "price": 249, "quantity": 2 }],
+          "delivery": { "lat": 12.9721, "lng": 77.5951, "address": "12 MG Road" }
+        }
+      },
+      "Order": {
+        "type": "object",
+        "required": ["id", "status", "total"],
+        "properties": {
+          "id": { "type": "string" },
+          "status": { "$ref": "#/components/schemas/OrderStatus" },
+          "total": { "type": "number", "example": 538 },
+          "subtotal": { "type": "number", "example": 498 },
+          "delivery_fee": { "type": "number", "example": 40 },
+          "surge_multiplier": { "type": "number", "example": 2 },
+          "currency": { "type": "string", "example": "INR" },
+          "payment_status": { "type": "string", "enum": ["PENDING", "SUCCEEDED", "FAILED"] },
+          "customer_id": { "type": "string" },
+          "restaurant_id": { "type": "string" },
+          "restaurant": {
+            "type": "object",
+            "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "lat": { "type": "number" }, "lng": { "type": "number" } }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "menu_item_id": { "type": "string", "nullable": true },
+                "name": { "type": "string" },
+                "quantity": { "type": "integer" },
+                "unit_price": { "type": "number" },
+                "line_total": { "type": "number" }
+              }
+            }
+          },
+          "delivery": {
+            "type": "object",
+            "properties": { "lat": { "type": "number" }, "lng": { "type": "number" }, "address": { "type": "string", "nullable": true } }
+          },
+          "rider_id": { "type": "string", "nullable": true },
+          "rider": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "capacity": { "type": "integer" },
+              "active_load": { "type": "integer" },
+              "online": { "type": "boolean" },
+              "last_seen_at": { "type": "string", "format": "date-time", "nullable": true },
+              "lat": { "type": "number", "nullable": true },
+              "lng": { "type": "number", "nullable": true },
+              "heading": { "type": "number", "nullable": true }
+            }
+          },
+          "eta_seconds": { "type": "integer", "nullable": true, "description": "Live ETA while READY or PICKED_UP with a fresh rider location; 0 when delivered; null before assignment." },
+          "eta_at": { "type": "string", "format": "date-time", "nullable": true },
+          "batched": { "type": "boolean", "description": "True when this rider is carrying this order plus at least one other active order." },
+          "batch_size": { "type": "integer", "description": "Number of ACTIVE assignments for the assigned rider." },
+          "cancellation": {
+            "type": "object",
+            "nullable": true,
+            "properties": { "reason": { "type": "string", "nullable": true }, "by": { "type": "string", "nullable": true }, "at": { "type": "string", "format": "date-time", "nullable": true } }
+          },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" },
+          "accepted_at": { "type": "string", "format": "date-time", "nullable": true },
+          "ready_at": { "type": "string", "format": "date-time", "nullable": true },
+          "picked_up_at": { "type": "string", "format": "date-time", "nullable": true },
+          "delivered_at": { "type": "string", "format": "date-time", "nullable": true },
+          "cancelled_at": { "type": "string", "format": "date-time", "nullable": true }
+        }
+      },
+      "AuthResponse": {
+        "type": "object",
+        "properties": {
+          "token": { "type": "string" },
+          "token_type": { "type": "string", "example": "Bearer" },
+          "expires_in": { "type": "integer", "example": 604800 },
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "email": { "type": "string" },
+              "name": { "type": "string" },
+              "role": { "type": "string", "enum": ["customer", "restaurant", "rider", "admin"] }
+            }
+          }
+        }
+      },
+      "EvalActorsRequest": {
+        "type": "object",
+        "properties": {
+          "riders": { "type": "integer", "minimum": 0, "maximum": 2000 },
+          "restaurants": { "type": "integer", "minimum": 0, "maximum": 2000 },
+          "customers": { "type": "integer", "minimum": 0, "maximum": 2000 },
+          "near": {
+            "type": "object",
+            "properties": { "lat": { "type": "number" }, "lng": { "type": "number" } }
+          },
+          "rider_capacity": { "type": "integer", "minimum": 1, "maximum": 10, "default": 2 }
+        }
+      }
+    },
+    "responses": {
+      "ValidationError": {
+        "description": "Validation failed",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Unauthorized": {
+        "description": "Missing, invalid or expired credentials, or bad webhook signature",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Forbidden": {
+        "description": "Authenticated but not allowed to perform this action",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "NotFound": {
+        "description": "Resource not found",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Conflict": {
+        "description": "State conflict: illegal transition, expired offer, idempotency reuse or capacity limit",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "RateLimited": {
+        "description": "Rate limit exceeded",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      }
+    }
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": ["Health"],
+        "summary": "Liveness and queue/presence counters",
+        "responses": { "200": { "description": "Healthy", "content": { "application/json": { "schema": { "type": "object" } } } } }
+      }
+    },
+    "/api/auth/register": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Register a customer, restaurant or rider",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "password", "name"],
+                "properties": {
+                  "email": { "type": "string", "format": "email" },
+                  "password": { "type": "string", "minLength": 8 },
+                  "name": { "type": "string" },
+                  "role": { "type": "string", "enum": ["customer", "restaurant", "rider"], "default": "customer" },
+                  "capacity": { "type": "integer", "minimum": 1, "maximum": 10, "description": "Riders only; defaults to 2." },
+                  "restaurant": {
+                    "type": "object",
+                    "description": "Restaurant profile for role=restaurant. Defaults to the Bengaluru centre if omitted.",
+                    "properties": { "name": { "type": "string" }, "lat": { "type": "number" }, "lng": { "type": "number" } }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Registered", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationError" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Exchange email and password for a JWT",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "required": ["email", "password"], "properties": { "email": { "type": "string" }, "password": { "type": "string" } } }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Logged in", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "tags": ["Auth"],
+        "summary": "Current user and role profile",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Current user" },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      }
+    },
+    "/api/orders": {
+      "post": {
+        "tags": ["Orders"],
+        "summary": "Create an order (idempotent; starts in PAYMENT_PENDING)",
+        "description": "Customer only. Creates a PAYMENT_PENDING order with a server-computed total including the live delivery fee and surge. The order becomes PLACED only after a valid payment.succeeded webhook. Replaying the same Idempotency-Key and normalized body returns the stored 201 response with `Idempotency-Replayed: true`. The response body is the Order object directly.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateOrderRequest" } } } },
+        "responses": {
+          "201": { "description": "Order created (or the original response replayed)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Order" } } } },
+          "400": { "$ref": "#/components/responses/ValidationError" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationError" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      },
+      "get": {
+        "tags": ["Orders"],
+        "summary": "List orders visible to the caller",
+        "description": "Customers see their own orders, restaurants see their incoming orders, riders see orders assigned to them, admins see all.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/OrderStatus" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } }
+        ],
+        "responses": {
+          "200": { "description": "Orders", "content": { "application/json": { "schema": { "type": "object", "properties": { "orders": { "type": "array", "items": { "$ref": "#/components/schemas/Order" } } } } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      }
+    },
+    "/api/orders/{id}": {
+      "get": {
+        "tags": ["Orders"],
+        "summary": "Fetch one order (customer, owning restaurant, assigned rider or admin)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/OrderId" }],
+        "responses": {
+          "200": { "description": "Order", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Order" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/orders/{id}/status": {
+      "post": {
+        "tags": ["Orders"],
+        "summary": "Move an order through the state machine",
+        "description": "Legal moves: PLACED→ACCEPTED (owning restaurant/admin), ACCEPTED→READY (owning restaurant/admin), READY→PICKED_UP→DELIVERED (assigned rider), and →CANCELLED: customer from PAYMENT_PENDING/PLACED/ACCEPTED; restaurant from PLACED; admin from PAYMENT_PENDING/PLACED/ACCEPTED/READY. Marking READY enqueues a dispatch job and returns immediately. Anything else is 409 ILLEGAL_TRANSITION.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/OrderId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["status"],
+                "properties": {
+                  "status": { "$ref": "#/components/schemas/OrderStatus" },
+                  "reason": { "type": "string", "maxLength": 300, "description": "Cancellation reason." }
+                }
+              },
+              "example": { "status": "ACCEPTED" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Updated order", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Order" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/orders/{id}/timeline": {
+      "get": {
+        "tags": ["Orders"],
+        "summary": "Audit trail for an order",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/OrderId" }],
+        "responses": {
+          "200": { "description": "Events in order" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/orders/{id}/track": {
+      "get": {
+        "tags": ["Orders"],
+        "summary": "Live tracking stream (Server-Sent Events)",
+        "description": "SSE stream. Authenticate with `Authorization: Bearer <jwt>` or `?token=<jwt>` (EventSource cannot set headers). Every message is an unnamed SSE `data:` line containing JSON with a `type` field:\n\n- `snapshot` — full order on connect.\n- `order.status` — status transitions (full order included).\n- `order.assigned` — a rider accepted the offer (includes rider and initial ETA).\n- `rider.location` — every location ping from the assigned rider, with `lat`, `lng`, `heading`, `eta_seconds` and `eta_at`.\n- `rider.status` — rider went offline/online related state.\n- `stream.close` — sent when the order reaches DELIVERED or CANCELLED; the server then ends the response.\n\nConnecting to an already-terminal order returns the `snapshot` and closes immediately. Heartbeats are SSE comments (`: heartbeat ...`) every 15 seconds.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/OrderId" },
+          { "name": "token", "in": "query", "required": false, "schema": { "type": "string" }, "description": "JWT alternative for browser EventSource." }
+        ],
+        "responses": {
+          "200": { "description": "text/event-stream", "content": { "text/event-stream": { "schema": { "type": "string" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/riders/{id}/location": {
+      "post": {
+        "tags": ["Riders"],
+        "summary": "Publish a rider location ping",
+        "description": "Rider self only. Pings update an in-memory cell grid immediately and are batch-persisted to SQLite every 250ms. Riders silent for 60s are marked offline. While the rider has an active order with an SSE subscriber, the ping triggers a rider.location event with a fresh ETA.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/RiderId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["lat", "lng"],
+                "properties": {
+                  "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+                  "lng": { "type": "number", "minimum": -180, "maximum": 180 },
+                  "heading": { "type": "number", "nullable": true },
+                  "accuracy_m": { "type": "number", "minimum": 0, "nullable": true }
+                }
+              },
+              "example": { "lat": 12.9719, "lng": 77.5956, "heading": 45 }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Ping accepted", "content": { "application/json": { "schema": { "type": "object", "properties": { "accepted": { "type": "boolean" }, "rider_id": { "type": "string" }, "lat": { "type": "number" }, "lng": { "type": "number" }, "online": { "type": "boolean" } } } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationError" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/riders/{id}/offers": {
+      "get": {
+        "tags": ["Riders"],
+        "summary": "List live offers for a rider",
+        "description": "Returns only ACTIVE, unexpired offers. A rider has at most one live offer at a time. Eval contract: `{ \"offers\": [{ \"offer_id\", \"order_id\" }] }`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/RiderId" }],
+        "responses": {
+          "200": {
+            "description": "Offers",
+            "content": {
+              "application/json": {
+                "schema": { "type": "object", "properties": { "offers": { "type": "array", "items": { "type": "object", "properties": { "offer_id": { "type": "string" }, "order_id": { "type": "string" } } } } } },
+                "example": { "offers": [{ "offer_id": "off_5e6f7a8b9c0d1e2f3a4b", "order_id": "ord_2f1c9a7b3d4e5f6a1b2c" }] }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/api/riders/{id}/offers/{offerId}/accept": {
+      "post": {
+        "tags": ["Riders"],
+        "summary": "Accept a dispatch offer",
+        "description": "Atomically checks that the offer is still ACTIVE, unexpired, the rider is online and below capacity, the order is still READY and has no active assignment, then creates the assignment and increments the rider's load. Accepting at or after `expires_at` returns 409 OFFER_EXPIRED and requeues the order for the next rider. Re-accepting returns 409 OFFER_ALREADY_ACCEPTED.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/RiderId" }, { "$ref": "#/components/parameters/OfferId" }],
+        "responses": {
+          "200": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accepted": { "type": "boolean" },
+                    "offer_id": { "type": "string" },
+                    "order_id": { "type": "string" },
+                    "assignment_id": { "type": "string" },
+                    "rider_id": { "type": "string" },
+                    "accepted_at": { "type": "string", "format": "date-time" },
+                    "batched": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/api/riders/{id}/route": {
+      "get": {
+        "tags": ["Riders"],
+        "summary": "Active batched route for a rider",
+        "description": "Shows up to `MAX_BATCH_ORDERS` (default 2) active stops for the rider. Useful for demonstrating the batching bonus.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/RiderId" }],
+        "responses": {
+          "200": { "description": "Route" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/api/payments/webhook": {
+      "post": {
+        "tags": ["Payments"],
+        "summary": "Mock payment provider webhook (HMAC signed)",
+        "description": "No bearer token. `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, \"<t>.<raw body>\")>`. Signature and timestamp tolerance (±300s) are checked before any DB work. Valid `payment.succeeded` events place a PAYMENT_PENDING order into PLACED in the same transaction that records the event id. Replaying the same event id returns 200 with `duplicate: true`; a new event id for an already-paid order is also a 200 no-op. Wrong amount returns 422 and leaves the order unpaid. Missing/bad signatures or stale timestamps return 401.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["id", "type", "data"],
+                "properties": {
+                  "id": { "type": "string", "example": "evt_123" },
+                  "type": { "type": "string", "example": "payment.succeeded" },
+                  "data": {
+                    "type": "object",
+                    "required": ["order_id", "amount"],
+                    "properties": { "order_id": { "type": "string" }, "amount": { "type": "number", "example": 538 } }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Processed or duplicate/ignored", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/support/ask": {
+      "post": {
+        "tags": ["Support"],
+        "summary": "Grounded support answer via tool calls",
+        "description": "Accepts `{ \"question\", \"order_id\"? }`. Without `order_id`, the caller's newest active order is used (newest overall if none active). The default planner calls `get_order`, `diagnose_delay` (and `get_order_timeline` for lateness questions) and composes the answer from their output. If `LLM_API_KEY` is configured, an OpenAI-compatible tool loop is tried first and accepted only when it called a tool and named the real status without contradicting it.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "required": ["question"], "properties": { "question": { "type": "string", "minLength": 2, "maxLength": 500 }, "order_id": { "type": "string" } } },
+              "example": { "question": "Why is my order late?" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Grounded answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "answer": { "type": "string" },
+                    "intent": { "type": "string", "enum": ["where_is_my_order", "why_is_it_late", "order_status", "no_order"] },
+                    "order_id": { "type": "string", "nullable": true },
+                    "status": { "type": "string", "nullable": true },
+                    "tools_used": { "type": "array", "items": { "type": "string" } },
+                    "data": { "type": "object", "nullable": true },
+                    "engine": { "type": "string", "enum": ["rules", "llm"] }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/ops/delays": {
+      "get": {
+        "tags": ["Ops"],
+        "summary": "Classify delay reasons for active orders (admin)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500, "default": 100 } },
+          { "name": "include_terminal", "in": "query", "schema": { "type": "boolean", "default": false }, "description": "Include DELIVERED (ON_TIME/DELIVERED_LATE) and CANCELLED orders." }
+        ],
+        "responses": {
+          "200": { "description": "Delay report with per-order reason, delay seconds and evidence" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/api/ops/surge": {
+      "get": {
+        "tags": ["Ops"],
+        "summary": "Current surge zones and supply/demand (admin)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Surge report" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/api/eval/actors": {
+      "post": {
+        "tags": ["Eval"],
+        "summary": "Create eval actors (enabled by ENABLE_EVAL_HOOKS=true)",
+        "description": "Test hook. Returns real users with signed JWTs. Riders start online at `near` with the requested capacity. Returns 404 EVAL_DISABLED when the env flag is off.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EvalActorsRequest" } } } },
+        "responses": {
+          "201": {
+            "description": "Actors created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "riders": { "type": "array", "items": { "type": "object", "properties": { "id": { "type": "string" }, "token": { "type": "string" }, "capacity": { "type": "integer" } } } },
+                    "restaurants": { "type": "array", "items": { "type": "object", "properties": { "id": { "type": "string" }, "token": { "type": "string" } } } },
+                    "customers": { "type": "array", "items": { "type": "object", "properties": { "id": { "type": "string" }, "token": { "type": "string" } } } }
+                  }
+                }
+              }
+            }
+          },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    }
+  }
+}

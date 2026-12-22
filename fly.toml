@@ -1,0 +1,44 @@
+# Fly.io config. Change `app` to a globally unique name before deploying.
+# Setup:
+#   edit `app` below to a unique name, then from the repo root:
+#   fly launch --no-deploy
+#   fly volumes create tomato_data --region bom --size 1
+#   fly secrets set JWT_SECRET="$(openssl rand -hex 32)" ADMIN_PASSWORD="<strong password>"
+#   fly deploy
+app = "tomato-live"
+primary_region = "bom"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  PORT = "3000"
+  DATABASE_PATH = "/data/tomato.db"
+  ENABLE_EVAL_HOOKS = "true"
+  LOG_LEVEL = "info"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  # One machine only: SQLite, the dispatch worker and the in-memory location
+  # grid all belong to a single process. See "Scaling out" in the README.
+  min_machines_running = 1
+  max_machines_running = 1
+
+[[http_service.checks]]
+  interval = "30s"
+  timeout = "5s"
+  grace_period = "15s"
+  method = "GET"
+  path = "/health"
+
+[[mounts]]
+  source = "tomato_data"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

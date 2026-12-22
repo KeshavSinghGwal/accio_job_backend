@@ -1,0 +1,16 @@
+node_modules
+dist
+data
+backend
+tests
+coverage
+.git
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+*.log
+fly.toml
+render.yaml
