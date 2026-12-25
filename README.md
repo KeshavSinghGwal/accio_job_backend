@@ -56,9 +56,13 @@ the `Dockerfile`, `fly.toml` and `render.yaml`.
 ### Tests
 
 ```bash
+npm run check      # typecheck + 35 integration tests + build (one-command readiness check)
 npm test           # 35 integration tests (vitest), each against a throwaway SQLite database
 npm run typecheck  # strict TypeScript, no emit
 ```
+
+A local `.env` (copied from `.env.example`, git-ignored) gives you working defaults out of the box.
+Set `JWT_SECRET` and `ADMIN_PASSWORD` before exposing the service beyond your machine.
 
 ### Load simulation (bonus G2)
 
