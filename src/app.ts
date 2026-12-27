@@ -1,3 +1,7 @@
+// Importing the augmentation keeps `request.auth` / `request.rawBody` typed even
+// when the compiler builds the program from the entry file instead of the
+// tsconfig `include` glob (as Vercel's build step does).
+import './types/fastify-augment.js';
 import cors from '@fastify/cors';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
