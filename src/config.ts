@@ -84,7 +84,8 @@ export function loadConfig(env: Env = process.env): Config {
     port: int(env, 'PORT', 3000),
     host: str(env, 'HOST', '0.0.0.0'),
     logLevel: str(env, 'LOG_LEVEL', nodeEnv === 'test' ? 'silent' : 'info'),
-    databasePath: str(env, 'DATABASE_PATH', './data/tomato.db'),
+    // Vercel's function filesystem is read-only outside /tmp.
+    databasePath: str(env, 'DATABASE_PATH', env.VERCEL ? '/tmp/tomato.db' : './data/tomato.db'),
 
     jwtSecret: str(env, 'JWT_SECRET', 'tomato-local-dev-secret-change-me'),
     jwtTtlSeconds: int(env, 'JWT_TTL_SECONDS', 7 * 24 * 60 * 60),

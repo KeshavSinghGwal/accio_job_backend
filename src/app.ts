@@ -7,9 +7,10 @@ import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { readFileSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Config } from './config.js';
+import { loadConfig, type Config } from './config.js';
 import { createServices, startServices, stopServices, type AppServices } from './context.js';
 import { openDatabase, type Db } from './db/database.js';
 import { AppError, zodDetails } from './lib/errors.js';
@@ -218,5 +219,43 @@ export async function buildApp(config: Config, existingDb?: Db): Promise<BuiltAp
       // Ignore.
     }
     throw error;
+  }
+}
+
+let serverlessApp: Promise<BuiltApp> | undefined;
+
+function getServerlessApp(): Promise<BuiltApp> {
+  if (!serverlessApp) {
+    // Drop the cached promise on failure so a bad cold start can be retried
+    // instead of poisoning every later invocation.
+    serverlessApp = buildApp(loadConfig()).catch((error) => {
+      serverlessApp = undefined;
+      throw error;
+    });
+  }
+  return serverlessApp;
+}
+
+/**
+ * Serverless entry point (re-exported by `api/index.ts` for Vercel).
+ *
+ * Vercel invokes a module's default export with Node's raw req/res, so we hand
+ * the request straight to Fastify's HTTP handler instead of calling listen().
+ */
+export default async function serverlessHandler(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  try {
+    const { app } = await getServerlessApp();
+    await app.ready();
+    await new Promise<void>((resolve) => {
+      res.once('close', () => resolve());
+      app.server.emit('request', req, res);
+    });
+  } catch (error) {
+    console.error('serverless handler failed:', error);
+    if (!res.headersSent) {
+      res.statusCode = 500;
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+    }
+    res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'Server failed to start' } }));
   }
 }
