@@ -76,6 +76,11 @@ function bool(env: Env, key: string, fallback: boolean): boolean {
   return ['1', 'true', 'yes', 'on'].includes(raw.toLowerCase());
 }
 
+/** True when running inside Vercel / Lambda, where only /tmp is writable. */
+function onServerless(env: Env): boolean {
+  return Boolean(env.VERCEL || env.VERCEL_ENV || env.VERCEL_REGION || env.AWS_LAMBDA_FUNCTION_NAME);
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const nodeEnv = str(env, 'NODE_ENV', 'development');
 
@@ -85,7 +90,7 @@ export function loadConfig(env: Env = process.env): Config {
     host: str(env, 'HOST', '0.0.0.0'),
     logLevel: str(env, 'LOG_LEVEL', nodeEnv === 'test' ? 'silent' : 'info'),
     // Vercel's function filesystem is read-only outside /tmp.
-    databasePath: str(env, 'DATABASE_PATH', env.VERCEL ? '/tmp/tomato.db' : './data/tomato.db'),
+    databasePath: str(env, 'DATABASE_PATH', onServerless(env) ? '/tmp/tomato.db' : './data/tomato.db'),
 
     jwtSecret: str(env, 'JWT_SECRET', 'tomato-local-dev-secret-change-me'),
     jwtTtlSeconds: int(env, 'JWT_TTL_SECONDS', 7 * 24 * 60 * 60),

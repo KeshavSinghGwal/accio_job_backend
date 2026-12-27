@@ -42,8 +42,21 @@ export interface BuiltApp {
   services: AppServices;
 }
 
+/**
+ * Serverless filesystems can be read-only, so a database we cannot open must
+ * not take the whole API down: fall back to an in-memory database instead.
+ */
+function openDbWithFallback(config: Config): Db {
+  try {
+    return openDatabase(config.databasePath);
+  } catch (error) {
+    console.error(`cannot open database at ${config.databasePath}, falling back to :memory::`, error);
+    return openDatabase(':memory:');
+  }
+}
+
 export async function buildApp(config: Config, existingDb?: Db): Promise<BuiltApp> {
-  const db = existingDb ?? openDatabase(config.databasePath);
+  const db = existingDb ?? openDbWithFallback(config);
 
   const app = Fastify({
     logger:

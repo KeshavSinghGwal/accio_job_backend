@@ -2,11 +2,7 @@
   "rewrites": [{ "source": "/(.*)", "destination": "/api" }],
   "functions": {
     "api/index.ts": {
-      "includeFiles": [
-        "src/**/*.sql",
-        "src/openapi.json",
-        "node_modules/better-sqlite3/prebuilds/**"
-      ]
+      "includeFiles": "{src/**,node_modules/better-sqlite3/**}"
     }
   }
 }
