@@ -256,6 +256,15 @@ export default async function serverlessHandler(req: IncomingMessage, res: Serve
       res.statusCode = 500;
       res.setHeader('content-type', 'application/json; charset=utf-8');
     }
-    res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'Server failed to start' } }));
+    res.end(
+      JSON.stringify({
+        error: {
+          code: 'INTERNAL_ERROR',
+          message: 'Server failed to start',
+          // Temporary: makes a cold-start failure diagnosable from the response.
+          details: error instanceof Error ? `${error.message}` : String(error),
+        },
+      }),
+    );
   }
 }
